@@ -12,6 +12,7 @@ import difflib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -184,9 +185,20 @@ class AgentToolbelt:
             return ToolResult(False, f"read_file error: {exc}")
 
     def _check_c_syntax(self, target: Path, candidate_content: str) -> Optional[str]:
-        """Fast (~50ms) clang -fsyntax-only type/intrinsic check for C/C++ kernels before saving."""
+        """Fast clang/gcc ``-fsyntax-only`` check for C/C++ kernels before saving.
+
+        Returns an error string when no compiler is available: silently claiming
+        "syntax OK" for unchecked C/C++ is worse than refusing the write.
+        """
         import tempfile
-        compiler = "clang++" if target.suffix in {".cpp", ".cc", ".cxx", ".mm"} else "clang"
+        is_cpp = target.suffix in {".cpp", ".cc", ".cxx", ".mm"}
+        candidates = ("clang++", "g++") if is_cpp else ("clang", "gcc")
+        compiler = next((shutil.which(c) for c in candidates if shutil.which(c)), None)
+        if compiler is None:
+            return (
+                f"no C/C++ compiler found on PATH (looked for {', '.join(candidates)}); "
+                "refusing to write unverified C/C++ and claim syntax OK"
+            )
         with tempfile.NamedTemporaryFile(
             mode="w",
             suffix=target.suffix,
@@ -210,7 +222,7 @@ class AgentToolbelt:
                 return err[:1400]
             return None
         except FileNotFoundError:
-            return None
+            return f"compiler {compiler} disappeared before the syntax check ran"
         finally:
             tmp_path.unlink(missing_ok=True)
 
